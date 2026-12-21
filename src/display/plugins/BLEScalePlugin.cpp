@@ -285,6 +285,7 @@ void BLEScalePlugin::emitConnectError(const std::string &address, const char *re
 }
 
 void BLEScalePlugin::disconnect() {
+    batterySnapshot.store(-2);
     if (scale != nullptr) {
         // Add small delay to let any pending callbacks complete
         delay(50);
@@ -327,6 +328,8 @@ void BLEScalePlugin::pollScaleMetadata() {
     // being hammered at 1 Hz with duplicate values.
     if (scale->hasBatteryLevel()) {
         const uint8_t pct = scale->getBatteryLevel();
+        batterySnapshot.store(pct <= 100 ? static_cast<int>(pct) : -1);
+        batteryAt.store(millis());
         if (pct != lastBatteryLevel && pct != REMOTE_SCALES_BATTERY_UNKNOWN) {
             lastBatteryLevel = pct;
             pm->trigger("scale:battery:change", "value", static_cast<int>(pct));

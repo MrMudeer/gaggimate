@@ -53,9 +53,14 @@ void action_on_grind_screen(lv_event_t *e) {
     controller.deactivate();
 };
 
-void action_on_brew_start(lv_event_t *e) { controller.activate(); }; // SHORT_CLICKED in EEZ: never fires after a long press
+void action_on_brew_start(lv_event_t *e) {
+    if (!controller.getUI()->dialOwnsTouch() && controller.getMode() == MODE_BREW)
+        controller.activate();
+}
 
 void action_on_flush(lv_event_t *e) {
+    if (controller.getUI()->dialOwnsTouch() || controller.getMode() != MODE_BREW)
+        return;
     controller.onFlush();
     controller.getUI()->onTouchFlushStart();
 };
@@ -367,6 +372,8 @@ void action_on_info_screen(lv_event_t *e) { controller.getUI()->changeScreen(SCR
 void action_on_warning_back(lv_event_t *e) { controller.cancelBrewConfirm(); }
 
 void action_on_warning_ignore(lv_event_t *e) {
+    if (controller.getUI()->dialOwnsTouch())
+        return;
     controller.getUI()->setBrewConfirmVisible(false);
     controller.activate(true);
 }

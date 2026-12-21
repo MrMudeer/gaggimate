@@ -14,6 +14,13 @@ void WifiStaWatchdogPlugin::setup(Controller *c, PluginManager *pluginManager) {
     armed = ssid.length() > 0 && pass.length() > 0;
     lastConnectedMs = millis();
     lastReassocMs = 0;
+    pluginManager->on("controller:wifi:recovered", [this](Event const &) {
+        ssid = controller->getSettings().getWifiSsid();
+        pass = controller->getSettings().getWifiPassword();
+        armed = !ssid.isEmpty() && !pass.isEmpty();
+        lastConnectedMs = millis();
+        lastReassocMs = 0;
+    });
 
     // Suspend during OTA: a forced WiFi.begin() mid-download would brick the
     // pull.  NetworkWatchdog already gates its WiFi.reconnect() the same way.

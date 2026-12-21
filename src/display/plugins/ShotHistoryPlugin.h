@@ -4,6 +4,7 @@
 #include <ArduinoJson.h>
 #include <LittleFS.h>
 #include <atomic>
+#include <mutex>
 #include <display/core/Plugin.h>
 #include <display/core/utils.h>
 #include <display/models/shot_log_format.h>
@@ -30,6 +31,7 @@ class ShotHistoryPlugin : public Plugin {
     // Index management methods
     bool appendToIndex(const ShotIndexEntry &entry);
     void updateIndexMetadata(uint32_t shotId, uint8_t rating, uint16_t volume);
+    bool mergeDialNotes(uint32_t id, uint32_t timestamp, const JsonDocument &patch);
     void markIndexDeleted(uint32_t shotId);
     // Removes every shot log and notes file under /h and resets the index; false when anything could not be removed
     bool deleteAllHistory(size_t &deleted);
@@ -47,6 +49,7 @@ class ShotHistoryPlugin : public Plugin {
     size_t readRecentEntries(ShotIndexEntry *outEntries, size_t maxCount);
 
   private:
+    std::mutex noteMutex;
     // Index helper functions
     bool readIndexHeader(File &indexFile, ShotIndexHeader &header);
     int findEntryPosition(File &indexFile, const ShotIndexHeader &header, uint32_t shotId);

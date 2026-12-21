@@ -9,6 +9,14 @@ struct EncoderConfig {
     int8_t direction = 1;
 };
 
-struct EncoderSample { int16_t steps; bool pressed; uint32_t at; bool cancelled; };
+struct EncoderSample {
+    int16_t steps;
+    bool pressed;
+    uint32_t at;
+    bool cancelled;
+    bool raw = false;
+    bool live = false;
+};
+bool encoderPinPressed();
 void beginEncoder(const EncoderConfig &config);
 EncoderSample readEncoder();

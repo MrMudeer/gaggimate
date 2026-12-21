@@ -1,5 +1,7 @@
 #include "DefaultUI.h"
+#include "WiFiRecovery.h"
 #include "PressFeedback.h"
+#include "BaristaUI.h"
 #include "StartupFade.h"
 
 #include <WiFi.h>
@@ -282,6 +284,10 @@ void DefaultUI::init() {
         rerender = true;
         apActive = event.getInt("AP");
     });
+    pluginManager->on("controller:wifi:hotspot-closed", [this](Event const &) {
+        apActive = false;
+        rerender = true;
+    });
     pluginManager->on("ota:update:start", [this](Event const &) {
         rerender = true;
         changeScreen(SCREEN_ID_STANDBY_SCREEN);
@@ -427,7 +433,10 @@ void DefaultUI::loop() {
                 lv_obj_set_style_img_opa(icon, opacity, LV_PART_MAIN | LV_STATE_DEFAULT);
         }
     }
+    WiFiRecovery::tick(controller);
     installPressFeedback(lv_scr_act());
+    BaristaUI::tick(controller, currentScreen, tickChartMode,
+                    targetScreen != currentScreen || brewConfirmVisible || brewScreenState != BrewScreenState::Brew);
 #ifndef GAGGIMATE_SIM
     updateEncoderControls();
 #endif
@@ -653,27 +662,7 @@ void DefaultUI::setupState() {
 
 // AP mode: join-network QR (the captive portal opens the web UI); on Wi-Fi: the device URL.
 void DefaultUI::updateAccessQrCode(lv_obj_t *qrcode) {
-    String content = "";
-    if (apActive) {
-        // WIFI: QR syntax — escape \ ; , : " in the password per the spec.
-        const String pw = controller->getSettings().getWifiApPassword();
-        String escaped;
-        escaped.reserve(pw.length() + 4);
-        for (size_t i = 0; i < pw.length(); i++) {
-            const char c = pw.charAt(i);
-            if (c == '\\' || c == ';' || c == ',' || c == ':' || c == '"') {
-                escaped += '\\';
-            }
-            escaped += c;
-        }
-        if (escaped.isEmpty()) {
-            content = "WIFI:S:GaggiMate;;;;";
-        } else {
-            content = "WIFI:S:GaggiMate;T:WPA;P:" + escaped + ";;";
-        }
-    } else if (wifiConnected) {
-        content = "http://" + WiFi.localIP().toString() + "/";
-    }
+    const String content = WiFiRecovery::qrContent(controller, apActive);
     if (content == "" || qrcode == nullptr) {
         return;
     }
@@ -776,7 +765,8 @@ void DefaultUI::updateState() {
     currentTemp = static_cast<int>(controller->getCurrentTemp());
     targetTemp = static_cast<int>(controller->getTargetTemp());
     pressureAvailable = controller->getSystemInfo().capabilities.pressure ? 1 : 0;
-    wifiConnected = WiFi.status() == WL_CONNECTED;
+    // Invalidate the QR when DHCP changes the address between consecutive renders.
+    wifiConnected = WiFi.status() == WL_CONNECTED ? static_cast<int>(static_cast<uint32_t>(WiFi.localIP())) : 0;
     grindAvailable = settings.isSmartGrindActive() ||
                      (!controller->getSystemInfo().capabilities.dualBoiler && settings.getAltRelayFunction() == ALT_RELAY_GRIND);
     dualBoiler = controller->getSystemInfo().capabilities.dualBoiler ? 1 : 0;

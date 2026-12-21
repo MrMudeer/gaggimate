@@ -21,6 +21,7 @@
 #include <display/plugins/LedControlPlugin.h>
 #include <display/plugins/SetupWizardPlugin.h>
 #include <display/plugins/ShotHistoryPlugin.h>
+#include <display/plugins/Barista.h>
 #include <display/plugins/SmartDosePlugin.h>
 #include <display/plugins/SmartGrindPlugin.h>
 #include <display/plugins/WebUIPlugin.h>
@@ -113,6 +114,7 @@ void Controller::setup() {
     pluginManager->registerPlugin(new WifiStaWatchdogPlugin());
     pluginManager->registerPlugin(new ImprovPlugin());
 #endif
+    pluginManager->registerPlugin(&Barista);
     pluginManager->registerPlugin(&ShotHistory);
 #ifndef GAGGIMATE_SIM
     pluginManager->registerPlugin(&BLEScales);
@@ -490,11 +492,15 @@ void Controller::onIncompatibleController(const String &infoJson) {
 
 void Controller::setupWifi() {
     // Generate and persist a WPA2 AP password on first start
-    if (settings.getWifiApPassword().isEmpty()) {
+    if (settings.getWifiApPassword().length() < WIFI_AP_PASSWORD_MIN_LENGTH || settings.getWifiApPassword().length() > 63) {
         settings.setWifiApPassword(generateShortID(DEFAULT_WIFI_AP_PASSWORD_LENGTH));
     }
 
-    if (settings.getWifiSsid() != "" && settings.getWifiPassword() != "") {
+#ifndef GAGGIMATE_SIM
+    // The settings store is authoritative. Do not persist a trial network in the ESP Wi-Fi driver.
+    WiFi.persistent(false);
+#endif
+    {
         WiFi.setHostname(settings.getMdnsName().c_str());
         WiFi.mode(WIFI_STA);
         WiFi.setAutoReconnect(true);
@@ -539,6 +545,8 @@ void Controller::setupWifi() {
             WiFiEvent_t::ARDUINO_EVENT_WIFI_STA_AUTHMODE_CHANGE);
         WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
         WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+    }
+    if (settings.getWifiSsid() != "" && settings.getWifiPassword() != "") {
         WiFi.begin(settings.getWifiSsid(), settings.getWifiPassword());
         WiFi.setTxPower(WIFI_POWER_19_5dBm);
         for (int attempts = 0; attempts < WIFI_CONNECT_ATTEMPTS; attempts++) {
@@ -552,12 +560,7 @@ void Controller::setupWifi() {
         if (WiFi.status() == WL_CONNECTED) {
             ESP_LOGI(LOG_TAG, "Connected to %s with IP address %s", settings.getWifiSsid().c_str(),
                      WiFi.localIP().toString().c_str());
-            configTzTime(resolve_timezone(settings.getTimezone()), NTP_SERVER);
-            setenv("TZ", resolve_timezone(settings.getTimezone()), 1);
-            tzset();
-            sntp_set_sync_mode(SNTP_SYNC_MODE_SMOOTH);
-            sntp_setservername(0, NTP_SERVER);
-            sntp_init();
+            startNetworkTime();
         } else {
             WiFi.disconnect(true, true);
             ESP_LOGI(LOG_TAG, "Timed out while connecting to WiFi");
@@ -565,27 +568,7 @@ void Controller::setupWifi() {
         }
     }
     if (WiFi.status() != WL_CONNECTED) {
-        isApConnection = true;
-        const String apPassword = settings.getWifiApPassword();
-        // WPA2 requires >= 8 chars; fall back to an open AP if somehow shorter.
-        const bool secured = apPassword.length() >= WIFI_AP_PASSWORD_MIN_LENGTH;
-        // APSTA keeps an idle station for setup-wizard network scans; it never connects until the next boot
-        WiFi.setAutoReconnect(false);
-        WiFi.mode(WIFI_AP_STA);
-        WiFi.softAPConfig(WIFI_AP_IP, WIFI_AP_IP, WIFI_SUBNET_MASK);
-        WiFi.softAP(WIFI_AP_SSID, secured ? apPassword.c_str() : nullptr);
-        WiFi.setTxPower(WIFI_POWER_19_5dBm);
-        // Credentials block so headless users can read the AP login from serial.
-        ESP_LOGI(LOG_TAG, "========================================");
-        ESP_LOGI(LOG_TAG, "  WiFi Access Point started");
-        ESP_LOGI(LOG_TAG, "  SSID:     %s", WIFI_AP_SSID);
-        if (secured) {
-            ESP_LOGI(LOG_TAG, "  Password: %s", apPassword.c_str());
-        } else {
-            ESP_LOGI(LOG_TAG, "  Password: <open network>");
-        }
-        ESP_LOGI(LOG_TAG, "  Web UI:   http://%s/", WIFI_AP_IP.toString().c_str());
-        ESP_LOGI(LOG_TAG, "========================================");
+        startWifiHotspot();
     }
 
     pluginManager->on("ota:update:start", [this](Event const &) { this->updating = true; });
@@ -599,16 +582,33 @@ void Controller::setupWifi() {
     }
 }
 
+void Controller::startNetworkTime() {
+    if (networkTimeStarted)
+        return;
+    networkTimeStarted = true;
+    configTzTime(resolve_timezone(settings.getTimezone()), NTP_SERVER);
+    setenv("TZ", resolve_timezone(settings.getTimezone()), 1);
+    tzset();
+    sntp_set_sync_mode(SNTP_SYNC_MODE_SMOOTH);
+    sntp_setservername(0, NTP_SERVER);
+    sntp_init();
+}
+
 void Controller::loop() {
+    loopWifiSetup();
     // Act on WiFi link-state changes flagged by the (small-stack) event task here
     // on the main loop. Disconnect before connect so a flap is ordered correctly.
     if (wifiDisconnectedPending) {
         wifiDisconnectedPending = false;
-        pluginManager->trigger("controller:wifi:disconnect");
+        if (!isApConnection)
+            pluginManager->trigger("controller:wifi:disconnect");
     }
     if (wifiConnectedPending) {
         wifiConnectedPending = false;
-        pluginManager->trigger("controller:wifi:connect", "AP", isApConnection ? 1 : 0);
+        if (!isApConnection && WiFi.status() == WL_CONNECTED) {
+            startNetworkTime();
+            pluginManager->trigger("controller:wifi:connect", "AP", 0);
+        }
     }
 
     warnings.loop();

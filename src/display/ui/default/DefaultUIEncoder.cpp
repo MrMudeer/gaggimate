@@ -2,6 +2,8 @@
 
 #ifndef GAGGIMATE_SIM
 #include "EncoderControls.h"
+#include "BaristaUI.h"
+#include "WiFiRecovery.h"
 #include "PressFeedback.h"
 #include "eez/actions.h"
 #include <display/core/Controller.h>
@@ -14,47 +16,113 @@
 static lv_obj_t **encoderClickTarget(EncoderPage page, Controller *controller) {
     switch (page) {
     case EncoderPage::Standby: return &objects.touch_icon;
-    case EncoderPage::Brew: return controller->getMode() == MODE_BREW ? &objects.start_button : nullptr;
     case EncoderPage::BrewStatus:
         if (controller->getMode() != MODE_BREW) {
             return nullptr;
         }
-        return controller->isActive() ? &objects.pause_button : &objects.check_button;
+        if (!controller->isActive())
+            return nullptr;
+        return objects.chart_view && !lv_obj_has_flag(objects.chart_view, LV_OBJ_FLAG_HIDDEN)
+                   ? &objects.pause_button_1 : &objects.pause_button;
     case EncoderPage::Water: return controller->getMode() == MODE_WATER ? &objects.water_start_button : nullptr;
     case EncoderPage::Grind: return controller->getMode() == MODE_GRIND ? &objects.grind_start_button : nullptr;
     default: return nullptr;
     }
 }
 
+bool DefaultUI::dialOwnsTouch() const {
+    return dialGuardsTouch || encoderPinPressed();
+}
+
 void DefaultUI::updateEncoderControls() {
     static EncoderPress press;
-    static bool encoderFlushHeld = false;
-    // Held from the press edge to release, so feedback is visible before the action runs.
-    // Pulsing on click was invisible here: EEZ hides start_button the moment a brew starts.
+    static EncoderFlush flush;
     static lv_obj_t **heldTarget = nullptr;
+    static bool wasPressed = false;
+    static bool clickAllowed = false;
+    static int pressedView = 0;
+    static uint32_t lastBlocked = 0;
     const auto input = readEncoder();
+    const auto screen = static_cast<ScreensEnum>(eez_flow_get_current_screen());
+    const bool wifi = WiFiRecovery::showing();
+    const bool stable = targetScreen == screen && currentScreen == screen && !brewConfirmVisible && !wifi;
+    const bool linkReady = controller->isReady() && controller->getClientController()->isConnected() &&
+                           !controller->getSystemInfo().protocolMismatch && !controller->isErrorState();
+    const bool ready = stable && linkReady;
+    const bool idleBrew = ready && screen == SCREEN_ID_BREW_SCREEN && brewScreenState == BrewScreenState::Brew &&
+                          controller->getMode() == MODE_BREW && !controller->isActive() && !BaristaUI::modal();
+
+    // Pushing the touch surface and pressing the switch are one gesture. The
+    // raw switch owns touch even during debounce. Consume the eventual touch
+    // release as well, including if the switch is released first.
+    const uint32_t now = millis();
+    if (input.raw || input.pressed) {
+        dialGuardsTouch = true;
+        dialTouchTime = now;
+    }
+    if (dialGuardsTouch) {
+        bool touching = false;
+        for (auto *p = lv_indev_get_next(nullptr); p; p = lv_indev_get_next(p)) {
+            if (lv_indev_get_type(p) == LV_INDEV_TYPE_POINTER) {
+                touching |= p->proc.state == LV_INDEV_STATE_PRESSED;
+                lv_indev_wait_release(p);
+            }
+        }
+        if (!touching && uint32_t(now - dialTouchTime) > 80)
+            dialGuardsTouch = false;
+    }
     if (!input.pressed && heldTarget) {
         setPressFeedback(*heldTarget, false);
         heldTarget = nullptr;
     }
-    // A flush changes to the status screen. Always deliver release before any
-    // screen/readiness guards, including when the input queue loses an edge.
-    if (encoderFlushHeld && (!input.pressed || input.cancelled || !controller->isActive())) {
-        controller->onFlushRelease();
-        encoderFlushHeld = false;
+    const bool edge = input.pressed && !wasPressed;
+    wasPressed = input.pressed;
+    if (edge) {
+        clickAllowed = stable;
+        pressedView = BaristaUI::generation();
     }
+    if (!stable || pressedView != BaristaUI::generation())
+        clickAllowed = false;
+
+    // A flush pending warning is resolved by flushing. Never bypass an error
+    // for water, the steam switch or another configured interlock.
+    if (!idleBrew)
+        lastBlocked = now;
+    // Do not promote the last 30 ms of a press that began in a dialog or
+    // before the transition to idle Brew into a fresh physical press.
+    bool permit = idleBrew && edge && uint32_t(now - input.at) <= 150 &&
+                  uint32_t(now - lastBlocked) > uint32_t(now - input.at) + 30;
+    if (permit) {
+        for (int t = 0; t < WARNING_TYPE_COUNT; ++t)
+            if (t != WARNING_FLUSH && controller->getWarnings().isError(static_cast<WarningType>(t)))
+                permit = false;
+    }
+    const bool keepRunning = linkReady && !brewConfirmVisible && !wifi && controller->getMode() == MODE_BREW &&
+                             (targetScreen == SCREEN_ID_STATUS_SCREEN || targetScreen == SCREEN_ID_BREW_SCREEN) &&
+                             controller->isBrewActive();
+    const auto action = flush.update(input.pressed, input.live && !input.cancelled, permit, keepRunning);
+    if (action == EncoderFlush::Action::End)
+        controller->onFlushRelease();
     if (input.cancelled) {
-        if (heldTarget) {
-            setPressFeedback(*heldTarget, false);
-            heldTarget = nullptr;
-        }
+        clickAllowed = false;
         press.reset();
         return;
     }
-    const auto screen = static_cast<ScreensEnum>(eez_flow_get_current_screen());
     const auto event = press.update(input.pressed, input.at, screen);
-    const bool brewHold = press.startScreen() == SCREEN_ID_BREW_SCREEN;
-    if (event == EncoderPress::Event::LongPress && !brewHold) {
+    if (action == EncoderFlush::Action::Begin) {
+        clickAllowed = false;
+        if (encoderPinPressed()) {
+            controller->onFlush(true);
+            // onFlush dispatches events synchronously and may take time.
+            if (!encoderPinPressed())
+                controller->onFlushRelease();
+        }
+        return;
+    }
+    if (flush.holding() || !stable)
+        return;
+    if (event == EncoderPress::Event::LongPress && clickAllowed &&
+        press.startScreen() != SCREEN_ID_BREW_SCREEN && press.stayedOnScreen()) {
         controller->activateStandby();
         changeScreen(SCREEN_ID_STANDBY_SCREEN);
         return;
@@ -70,20 +138,18 @@ void DefaultUI::updateEncoderControls() {
     case SCREEN_ID_GRIND_SCREEN: page = EncoderPage::Grind; break;
     default: break;
     }
-    // Do not act on a screen that is about to be replaced, or through a warning.
-    // Wake uses exactly the same readiness/connection checks as touch.
-    if (targetScreen != screen || brewConfirmVisible) {
+    const bool click = clickAllowed && event == EncoderPress::Event::Click;
+    if ((click || input.steps) && linkReady && BaristaUI::input(input.steps, click))
         return;
-    }
-    const bool linkReady = controller->isReady() && controller->getClientController()->isConnected() &&
-                           !controller->getSystemInfo().protocolMismatch && !controller->isErrorState();
+    if (BaristaUI::modal())
+        return;
     if (input.pressed && !heldTarget && (page == EncoderPage::Standby || linkReady)) {
         heldTarget = encoderClickTarget(page, controller);
         if (heldTarget) {
             setPressFeedback(*heldTarget, true);
         }
     }
-    if (event == EncoderPress::Event::Click && page == EncoderPage::Standby) {
+    if (click && page == EncoderPage::Standby) {
         action_on_wakeup(nullptr);
         return;
     }
@@ -91,18 +157,7 @@ void DefaultUI::updateEncoderControls() {
         return;
     }
 
-    if (event == EncoderPress::Event::LongPress && brewHold) {
-        // Do not replay a queued hold after release or start a flush if the
-        // gesture crossed screens. An active brew must never be replaced.
-        if (input.pressed && press.stayedOnScreen() && page == EncoderPage::Brew &&
-            controller->getMode() == MODE_BREW && !controller->isActive()) {
-            controller->onFlush(true);
-            encoderFlushHeld = true;
-        }
-        return;
-    }
-
-    if (event == EncoderPress::Event::Click) {
+    if (click) {
         switch (encoderClickAction(page)) {
         case EncoderAction::BrewDismiss:
             // Match both status-screen buttons: stop while running, or
@@ -110,14 +165,6 @@ void DefaultUI::updateEncoderControls() {
             if (controller->getMode() == MODE_BREW) {
                 action_on_brew_cancel(nullptr);
             }
-            break;
-        case EncoderAction::BrewToggle:
-            if (controller->getMode() != MODE_BREW) {
-                break;
-            }
-            if (controller->isActive()) {
-                action_on_brew_cancel(nullptr);
-            } else action_on_brew_start(nullptr);
             break;
         case EncoderAction::WaterToggle:
             if (controller->getMode() == MODE_WATER) {
@@ -137,7 +184,7 @@ void DefaultUI::updateEncoderControls() {
     }
     switch (encoderDialAction(page)) {
     case EncoderAction::Profile: {
-        if (controller->isActive() || controller->getMode() != MODE_BREW || !profileLoaded) {
+        if (!idleBrew || !profileLoaded) {
             break;
         }
         String id;

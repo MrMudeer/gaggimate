@@ -49,6 +49,11 @@ class DefaultUI {
     // Interface methods
     void changeScreen(ScreensEnum screen);
     void onWelcomeContinue();
+#ifndef GAGGIMATE_SIM
+    bool dialOwnsTouch() const;
+#else
+    bool dialOwnsTouch() const { return false; }
+#endif
     ScreensEnum getCurrentScreen() const { return currentScreen; }
 
     void changeBrewScreenMode(BrewScreenState state);
@@ -211,6 +216,8 @@ class DefaultUI {
 
     bool rerender = false;
     bool touchFlushHeld = false;
+    bool dialGuardsTouch = false;
+    uint32_t dialTouchTime = 0;
     unsigned long lastRender = 0;
 
     int mode = MODE_STANDBY;

@@ -141,7 +141,10 @@ void SetupWizardPlugin::registerWsHandlers(WebSocketHandler *handler) {
         const char *error = nullptr;
         if (WiFi.getMode() != WIFI_MODE_APSTA)
             error = "notAp"; // only the AP fallback keeps an idle station to scan with
-        else if (scan != Scan::IDLE || test != Test::NONE || requested != Test::NONE)
+        else if (scan != Scan::IDLE || test != Test::NONE || requested != Test::NONE || !controller->wifiSetupAllowed() ||
+                 controller->wifiSetup() == Controller::WifiSetup::Queued ||
+                 controller->wifiSetup() == Controller::WifiSetup::Testing ||
+                 controller->wifiSetup() == Controller::WifiSetup::Saved)
             error = "busy"; // a scan steals radio time from the controller link during a test
         if (error == nullptr)
             scan = Scan::REQUESTED;

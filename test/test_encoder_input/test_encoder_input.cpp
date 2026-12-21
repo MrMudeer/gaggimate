@@ -1,5 +1,7 @@
 #include <unity.h>
 #include "display/drivers/common/EncoderInput.h"
+#include "display/ui/default/EncoderControls.h"
+#include "display/core/ButtonHandler.cpp"
 
 void setUp() {}
 void tearDown() {}
@@ -76,6 +78,68 @@ void test_button_timer_wrap() {
     TEST_ASSERT_TRUE(button.update(true, 20));
 }
 
+using Action = EncoderFlush::Action;
+void test_physical_brew_is_hold_only() {
+    EncoderFlush gate;
+    TEST_ASSERT_TRUE(encoderClickAction(EncoderPage::Brew) == EncoderAction::None);
+    TEST_ASSERT_TRUE(encoderClickAction(EncoderPage::BrewStatus) == EncoderAction::BrewDismiss);
+    TEST_ASSERT_TRUE(gate.update(true, true, true, false) == Action::Begin);
+    TEST_ASSERT_TRUE(gate.update(true, true, false, true) == Action::None); // transitioned to status
+    TEST_ASSERT_TRUE(gate.update(false, false, false, true) == Action::End);
+    TEST_ASSERT_TRUE(gate.update(false, false, true, false) == Action::None);
+    // Input loss or timeout can only stop. A fresh press is required.
+    TEST_ASSERT_TRUE(gate.update(true, true, true, false) == Action::Begin);
+    TEST_ASSERT_TRUE(gate.update(true, true, false, false) == Action::End);
+    TEST_ASSERT_TRUE(gate.update(true, true, true, true) == Action::None);
+    TEST_ASSERT_TRUE(gate.update(false, false, false, false) == Action::None);
+    TEST_ASSERT_TRUE(gate.update(true, true, true, false) == Action::Begin);
+    TEST_ASSERT_TRUE(gate.update(true, false, true, true) == Action::End);
+    TEST_ASSERT_TRUE(gate.update(true, true, true, true) == Action::None);
+}
+void test_queue_cannot_replay_released_flush() {
+    EncoderButtonQueue q;
+    q.sample(false, 0);
+    q.sample(false, 30);
+    q.sample(true, 100);
+    q.sample(true, 130);
+    q.sample(false, 180);
+    q.sample(false, 210);
+    q.sample(true, 240);
+    q.sample(true, 270);
+    auto first = q.read(280);
+    TEST_ASSERT_TRUE(first.pressed);
+    TEST_ASSERT_FALSE(q.livePress());
+    EncoderFlush gate;
+    TEST_ASSERT_TRUE(gate.update(first.pressed, q.livePress(), true, false) == Action::None);
+    auto release = q.read(281);
+    TEST_ASSERT_FALSE(release.pressed);
+    TEST_ASSERT_TRUE(gate.update(release.pressed, q.livePress(), true, false) == Action::None);
+    auto second = q.read(282);
+    TEST_ASSERT_TRUE(second.pressed);
+    TEST_ASSERT_TRUE(q.livePress());
+    TEST_ASSERT_TRUE(gate.update(second.pressed, q.livePress(), true, false) == Action::Begin);
+}
+void test_flush_inhibited_during_overlay_or_transition() {
+    EncoderFlush gate;
+    TEST_ASSERT_TRUE(gate.update(true, true, false, false) == Action::None);
+    TEST_ASSERT_TRUE(gate.update(true, true, true, true) == Action::None);
+    TEST_ASSERT_TRUE(gate.update(false, false, true, true) == Action::None);
+    EncoderPress press;
+    TEST_ASSERT_TRUE(press.update(true, 1, 2) == EncoderPress::Event::None);
+    TEST_ASSERT_TRUE(press.update(false, 120, 3) == EncoderPress::Event::None);
+}
+void test_flush_queue_overflow_cancels() {
+    EncoderButtonQueue q;
+    q.sample(false, 0);
+    q.sample(false, 30);
+    for (int n = 0; n < 18; ++n) {
+        q.sample(n % 2 == 0, 100 + n * 60);
+        q.sample(n % 2 == 0, 140 + n * 60);
+    }
+    TEST_ASSERT_TRUE(q.read(1300).cancelled);
+    TEST_ASSERT_FALSE(q.livePress());
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_full_detents_and_reverse);
@@ -84,5 +148,9 @@ int main() {
     RUN_TEST(test_half_detents);
     RUN_TEST(test_button_boot_hold_bounce_and_release);
     RUN_TEST(test_button_timer_wrap);
+    RUN_TEST(test_physical_brew_is_hold_only);
+    RUN_TEST(test_queue_cannot_replay_released_flush);
+    RUN_TEST(test_flush_inhibited_during_overlay_or_transition);
+    RUN_TEST(test_flush_queue_overflow_cancels);
     return UNITY_END();
 }

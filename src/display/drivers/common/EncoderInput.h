@@ -83,6 +83,9 @@ class EncoderButtonQueue {
             ++count;
         }
     }
+    // A queued edge can be followed by release and another press. Never use an
+    // old edge to start an output, even when the pin is physically low again.
+    bool livePress() const { return state && !overflow && count == 0; }
     Sample read(uint32_t now) {
         if (overflow) {
             if (!state) {

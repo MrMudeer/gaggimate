@@ -46,6 +46,14 @@ class Controller {
     void loopLogic();
     void loopControl();
 
+    // Wi-Fi mode changes are performed on the main loop, never on LVGL or AsyncTCP.
+    enum class WifiSetup { Station, Requested, StartFailed, Hotspot, Queued, Testing, Failed, Saved };
+    WifiSetup wifiSetup() const { return wifiSetupState.load(); }
+    bool wifiSetupAllowed() const;
+    void requestWifiHotspot();
+    bool tryWifi(const String &ssid, const String &password);
+    void cancelWifiSetup() { wifiCancelRequested = true; }
+
     void setMode(int newMode);
     void setTargetTemp(float temperature);
     void setPressureScale();
@@ -205,6 +213,9 @@ class Controller {
     // the legacy INFO characteristic contents (hardware/version/capabilities).
     void onIncompatibleController(const String &infoJson);
     void setupWifi();
+    bool startWifiHotspot();
+    void loopWifiSetup();
+    void startNetworkTime();
 
     // Functional methods
     void updateControl();
@@ -310,6 +321,13 @@ class Controller {
     bool updating = false;
     bool autotuning = false;
     bool isApConnection = false;
+    bool networkTimeStarted = false;
+    std::atomic<WifiSetup> wifiSetupState{WifiSetup::Station};
+    std::atomic<bool> wifiCancelRequested{false};
+    std::mutex wifiSetupMutex;
+    String trialSsid, trialPassword;
+    unsigned long wifiTrialStart = 0;
+    unsigned long wifiVerifiedAt = 0;
     // WiFi up/down is signalled (flag only) from the Arduino WiFi event task and
     // acted on in loop(): doing server/socket/mDNS start-stop in that small-stack
     // callback corrupted the heap under load. See setupWifi() + loop().

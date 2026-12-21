@@ -33,6 +33,8 @@ static void ARDUINO_ISR_ATTR encoderEdge() {
     portEXIT_CRITICAL_ISR(&encoderMux);
 }
 
+bool encoderPinPressed() { return encoderReady && digitalRead(config.buttonPin) == LOW; }
+
 EncoderSample readEncoder() {
     if (!encoderReady) {
         return {0, false, millis(), true};
@@ -41,13 +43,14 @@ EncoderSample readEncoder() {
     const bool rawPressed = digitalRead(config.buttonPin) == LOW;
     portENTER_CRITICAL(&encoderMux);
     const auto sample = button.read(millis());
+    const bool live = button.livePress() && rawPressed;
     const int16_t steps = pendingSteps;
     pendingSteps = 0;
     portEXIT_CRITICAL(&encoderMux);
 
     const int16_t movement = (rawPressed || sample.pressed || wasPressed || sample.cancelled) ? 0 : steps;
     wasPressed = sample.pressed;
-    return {movement, sample.pressed, sample.at, sample.cancelled};
+    return {movement, sample.pressed, sample.at, sample.cancelled, rawPressed, live};
 }
 
 void beginEncoder(const EncoderConfig &pins) {

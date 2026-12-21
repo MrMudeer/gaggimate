@@ -1,4 +1,5 @@
 #include "WebUIPlugin.h"
+#include "WifiSetupPage.h"
 #include <DNSServer.h>
 #include <LittleFS.h>
 #include <SD_MMC.h>
@@ -57,6 +58,18 @@ void WebUIPlugin::setup(Controller *_controller, PluginManager *_pluginManager) 
     pluginManager->on("controller:wifi:connect", [this](Event const &event) {
         apMode = event.getInt("AP");
         start();
+        if (apMode && !dnsServer) {
+            dnsServer = std::make_unique<DNSServer>();
+            dnsServer->setTTL(30);
+            dnsServer->start(53, "*", WIFI_AP_IP);
+        }
+    });
+    pluginManager->on("controller:wifi:hotspot-closed", [this](Event const &) {
+        apMode = false;
+        if (dnsServer) {
+            dnsServer->stop();
+            dnsServer.reset();
+        }
     });
     // Intentionally do NOT stop the server on a WiFi disconnect: the listen
     // socket survives a reconnect, and tearing it down only to rebind moments
@@ -96,7 +109,7 @@ void WebUIPlugin::loop() {
     // must not have the control loop stalled for the duration of the handshake, nor compete
     // with it for memory. isActive() is the reliable "a process is running" signal. Subtraction
     // (not now > last + interval) keeps the interval check millis()-rollover-safe.
-    if (!controller->isActive() && (lastUpdateCheck == 0 || now - lastUpdateCheck > UPDATE_CHECK_INTERVAL)) {
+    if (!apMode && !controller->isActive() && (lastUpdateCheck == 0 || now - lastUpdateCheck > UPDATE_CHECK_INTERVAL)) {
         ota->checkForUpdates();
         pluginManager->trigger("ota:update:status", "value", ota->isUpdateAvailable() || ota->isUpdateAvailable(true));
         lastUpdateCheck = now;
@@ -120,8 +133,30 @@ static const WebAsset *findWebAsset(const String &path) {
     return nullptr;
 }
 
+#ifndef GAGGIMATE_SIM
+static bool setupOrigin(AsyncWebServerRequest *request) {
+    return request->client()->localIP() == WIFI_AP_IP &&
+           (request->host() == "4.4.4.1" || request->host() == "4.4.4.1:80");
+}
+#endif
+
 void WebUIPlugin::serveWebAsset(AsyncWebServerRequest *request) {
     String path = request->url();
+#ifndef GAGGIMATE_SIM
+    if (apMode && controller->getSettings().isSetupDone() && request->client()->localIP() == WIFI_AP_IP &&
+        (path.isEmpty() || path == "/" || path == "/wifi" || path == "/index.html")) {
+        if (!setupOrigin(request)) {
+            request->redirect(LOCAL_URL);
+            return;
+        }
+        auto *response = request->beginResponse(200, "text/html; charset=utf-8",
+                                                reinterpret_cast<const uint8_t *>(WIFI_SETUP_PAGE), sizeof(WIFI_SETUP_PAGE) - 1);
+        response->addHeader("Cache-Control", "no-store");
+        response->addHeader("X-Frame-Options", "DENY");
+        request->send(response);
+        return;
+    }
+#endif
     if (path.isEmpty() || path == "/") {
         path = WEB_UI_INDEX_PATH;
     }
@@ -171,6 +206,35 @@ void WebUIPlugin::setupServer() {
               [](AsyncWebServerRequest *request) { request->redirect(LOCAL_URL); });       // firefox captive portal call home
     server.on("/success.txt", [](AsyncWebServerRequest *request) { request->send(200); }); // firefox captive portal call home
     server.on("/ncsi.txt", [](AsyncWebServerRequest *request) { request->redirect(LOCAL_URL); }); // windows call home
+#ifndef GAGGIMATE_SIM
+    // Only a same-origin phone connected directly to the setup AP may submit a trial.
+    server.on("/api/wifi/trial", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        if (!apMode || !setupOrigin(request) || request->header("X-Local-Setup") != "1" ||
+            !controller->getSettings().isSetupDone()) {
+            request->send(403);
+            return;
+        }
+        const auto *ssid = request->getParam("ssid", true);
+        const auto *pass = request->getParam("password", true);
+        if (!ssid || !pass || ssid->value().isEmpty() || ssid->value().length() > 32 ||
+            pass->value().length() < 8 || pass->value().length() > 63) {
+            request->send(400);
+            return;
+        }
+        request->send(controller->tryWifi(ssid->value(), pass->value()) ? 202 : 409);
+    });
+    server.on("/api/wifi/trial", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        if (!apMode || !setupOrigin(request)) {
+            request->send(403);
+            return;
+        }
+        const auto state = controller->wifiSetup();
+        const char *phase = state == Controller::WifiSetup::Saved ? "saved" :
+                            state == Controller::WifiSetup::Failed ? "failed" :
+                            state == Controller::WifiSetup::Hotspot ? "ready" : "testing";
+        request->send(200, "text/plain", phase);
+    });
+#endif
     server.on("/api/settings", [this](AsyncWebServerRequest *request) { handleSettings(request); });
     server.on("/api/status", [this](AsyncWebServerRequest *request) {
         AsyncResponseStream *response = request->beginResponseStream("application/json");
@@ -271,12 +335,6 @@ void WebUIPlugin::start() {
     }
     server.begin();
     ESP_LOGI("WebUIPlugin", "Started webserver");
-    if (apMode) {
-        dnsServer = std::make_unique<DNSServer>();
-        dnsServer->setTTL(3600);
-        dnsServer->start(53, "*", WIFI_AP_IP);
-        ESP_LOGI("WebUIPlugin", "Started catchall DNS for captive portal");
-    }
     lastUpdateCheck = millis();
     serverRunning = true;
 }
@@ -432,7 +490,7 @@ void WebUIPlugin::handleSettings(AsyncWebServerRequest *request) const {
         if (profileChanged || hardwareRequest || refillRequest)
             controller->activateStandby();
         bool saved = false;
-        controller->getSettings().batchUpdate([request, &saved, &profileError](Settings *settings) {
+        controller->getSettings().batchUpdate([this, request, &saved, &profileError](Settings *settings) {
             if (request->hasArg("machineProfileSelection") &&
                 !settings->setMachineProfileSelection(request->arg("machineProfileSelection"))) {
                 profileError = "Could not create machine profile reference; previous selection retained";
@@ -534,13 +592,16 @@ void WebUIPlugin::handleSettings(AsyncWebServerRequest *request) const {
                 settings->setPumpModelCoeffs(request->arg("pumpModelCoeffs"));
             if (request->hasArg("pumpSlipCoeffs"))
                 settings->setPumpSlipCoeffs(request->arg("pumpSlipCoeffs"));
-            if (request->hasArg("wifiSsid"))
+            const bool editWifi = !apMode || !settings->isSetupDone();
+            if (editWifi && request->hasArg("wifiSsid") && !request->arg("wifiSsid").isEmpty())
                 settings->setWifiSsid(request->arg("wifiSsid"));
             if (request->hasArg("mdnsName"))
                 settings->setMdnsName(request->arg("mdnsName"));
-            if (request->hasArg("wifiPassword") && request->arg("wifiPassword") != "---unchanged---")
+            if (editWifi && request->hasArg("wifiPassword") && !request->arg("wifiPassword").isEmpty() &&
+                request->arg("wifiPassword") != "---unchanged---")
                 settings->setWifiPassword(request->arg("wifiPassword"));
-            if (request->hasArg("apPassword") && request->arg("apPassword").length() >= WIFI_AP_PASSWORD_MIN_LENGTH)
+            if (editWifi && request->hasArg("apPassword") && request->arg("apPassword") != "---unchanged---" &&
+                request->arg("apPassword").length() >= WIFI_AP_PASSWORD_MIN_LENGTH && request->arg("apPassword").length() <= 63)
                 settings->setWifiApPassword(request->arg("apPassword"));
             if (request->hasArg("setupStep"))
                 settings->setSetupStep(request->arg("setupStep"));
@@ -790,8 +851,8 @@ void WebUIPlugin::handleSettings(AsyncWebServerRequest *request) const {
     doc["pumpModelCoeffs"] = settings.getPumpModelCoeffs();
     doc["pumpSlipCoeffs"] = settings.getPumpSlipCoeffs();
     doc["wifiSsid"] = settings.getWifiSsid();
-    doc["wifiPassword"] = apMode ? "---unchanged---" : settings.getWifiPassword();
-    doc["apPassword"] = settings.getWifiApPassword();
+    doc["wifiPassword"] = "---unchanged---";
+    doc["apPassword"] = "---unchanged---";
     doc["mdnsName"] = settings.getMdnsName();
     doc["temperatureOffset"] = String(settings.getTemperatureOffset());
     doc["pressureOffset"] = String(settings.getPressureOffset());

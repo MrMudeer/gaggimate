@@ -3,6 +3,7 @@
 #include "../core/Plugin.h"
 #include "remote_scales.h"
 #include "remote_scales_plugin_registry.h"
+#include <Arduino.h>
 #include <atomic>
 #include <memory>
 
@@ -57,6 +58,13 @@ class BLEScalePlugin : public Plugin {
     uint8_t getBatteryLevel() const {
         return scale != nullptr && scale->hasBatteryLevel() ? scale->getBatteryLevel() : REMOTE_SCALES_BATTERY_UNKNOWN;
     }
+    // The display runs on a separate task. Do not chase the driver's unique_ptr
+    // there while the BLE task could be tearing down a disconnected scale.
+    int displayBattery() const {
+        if (static_cast<uint32_t>(millis() - batteryAt.load()) > 5000)
+            return -2;
+        return batterySnapshot.load(); // -2 offline, -1 connected with unknown level
+    }
     bool hasBatteryLevel() const { return scale != nullptr && scale->hasBatteryLevel(); }
     ScaleWeightUnit getWeightUnit() const {
         return scale != nullptr && scale->hasWeightUnit() ? scale->getWeightUnit() : ScaleWeightUnit::UNKNOWN;
@@ -90,6 +98,8 @@ class BLEScalePlugin : public Plugin {
 
     // Cached scale-metadata values used to avoid firing an event for each
     // unchanged poll tick. Reset when the scale disconnects.
+    std::atomic<int> batterySnapshot{-2};
+    std::atomic<uint32_t> batteryAt{0};
     uint8_t lastBatteryLevel = REMOTE_SCALES_BATTERY_UNKNOWN;
     ScaleWeightUnit lastWeightUnit = ScaleWeightUnit::UNKNOWN;
 

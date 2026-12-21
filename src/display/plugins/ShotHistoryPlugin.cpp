@@ -1,4 +1,5 @@
 #include "ShotHistoryPlugin.h"
+#include "Barista.h"
 
 #include <LittleFS.h>
 #include <SD_MMC.h>
@@ -131,6 +132,8 @@ float ShotHistoryPlugin::selectWeightFlow() const {
 
 void ShotHistoryPlugin::record() {
     bool shouldRecord = recording || extendedRecording;
+    if (!shouldRecord && !isFileOpen && !deleteAllInProgress && !rebuildInProgress && !controller->isActive())
+        Barista.service();
 
     if (shouldRecord && (controller->getMode() == MODE_BREW || extendedRecording)) {
         if (!isFileOpen) {
@@ -149,6 +152,7 @@ void ShotHistoryPlugin::record() {
                 header.sampleInterval = SHOT_LOG_SAMPLE_INTERVAL_MS;
                 header.fieldsMask = SHOT_LOG_FIELDS_MASK_ALL;
                 header.startEpoch = getTime();
+                Barista.openLog(currentId.toInt(), header.startEpoch);
                 Profile profile = controller->getProfileManager()->getSelectedProfile();
                 strncpy(header.profileId, profile.id.c_str(), sizeof(header.profileId) - 1);
                 header.profileId[sizeof(header.profileId) - 1] = '\0';
@@ -289,6 +293,7 @@ void ShotHistoryPlugin::record() {
         pluginManager->trigger("history:shot:recorded"); // final weight and pumped water are written
         unsigned long duration = header.durationMs;
         if (duration <= 7500) { // Exclude failed shots and flushes
+            Barista.finalize(currentId.toInt(), false);
             fs->remove("/h/" + currentId + ".slog");
         } else {
             controller->getSettings().setHistoryIndex(controller->getSettings().getHistoryIndex() + 1);
@@ -326,6 +331,8 @@ void ShotHistoryPlugin::record() {
                 ESP_LOGE("ShotHistoryPlugin", "CRITICAL: Failed to add completed shot %u to index", indexEntry.id);
             }
 
+            Barista.finalize(indexEntry.id, true);
+
             // Notify clients the shot is actually persisted. The brew process's
             // isActive/isFinished state (used elsewhere for UI) can go inactive
             // well before extended recording (BLE scale weight settling, see
@@ -358,6 +365,7 @@ void ShotHistoryPlugin::startRecording() {
         }
     }
     currentId = padId(String(controller->getSettings().getHistoryIndex()));
+    Barista.beginShot(currentId.toInt());
     shotStart = millis();
     lastWeightChangeTime = 0;
     extendedRecordingStart = 0;
@@ -623,11 +631,13 @@ void ShotHistoryPlugin::handleRequest(JsonDocument &request, JsonDocument &respo
             response["msg"] = "Delete started";
         }
     } else if (type == "req:history:notes:get") {
+        std::lock_guard<std::mutex> guard(noteMutex);
         auto id = request["id"].as<String>();
         JsonDocument notes(&psramAllocator);
         loadNotes(id, notes);
         response["notes"] = notes;
     } else if (type == "req:history:notes:save") {
+        std::lock_guard<std::mutex> guard(noteMutex);
         auto id = request["id"].as<String>();
         JsonDocument notes; // explicit document: variant->const JsonDocument& is ambiguous on clang
         notes.set(request["notes"]);
@@ -654,6 +664,35 @@ void ShotHistoryPlugin::handleRequest(JsonDocument &request, JsonDocument &respo
         // This path shouldn't be reached, but handle it just in case
         response["msg"] = "Use async rebuild";
     }
+}
+
+bool ShotHistoryPlugin::mergeDialNotes(uint32_t id, uint32_t timestamp, const JsonDocument &patch) {
+    std::lock_guard<std::mutex> guard(noteMutex);
+    // A history reset can reuse a number. Never attach a queued edit to a different extraction.
+    File log = fs->open("/h/" + padId(String(id)) + ".slog", FILE_READ);
+    ShotLogHeader saved{};
+    if (!log || log.read(reinterpret_cast<uint8_t *>(&saved), sizeof(saved)) != sizeof(saved) ||
+        saved.magic != SHOT_LOG_MAGIC || saved.startEpoch != timestamp)
+        return true; // Let the archive match the original by id and time if the log has rotated out.
+    log.close();
+    const auto path = resolveNotesPath(id);
+    JsonDocument notes(&psramAllocator);
+    if (fs->exists(path)) {
+        File file = fs->open(path, FILE_READ);
+        if (!file || deserializeJson(notes, file))
+            return false;
+    }
+    for (JsonPairConst value : patch.as<JsonObjectConst>())
+        notes[value.key()] = value.value();
+    if (notes.overflowed())
+        return false;
+    saveNotes(String(id), notes);
+    JsonDocument check(&psramAllocator);
+    loadNotes(String(id), check);
+    if (check.as<JsonVariantConst>() != notes.as<JsonVariantConst>())
+        return false;
+    updateIndexMetadata(id, notes["rating"] | 0, 0);
+    return true;
 }
 
 void ShotHistoryPlugin::saveNotes(const String &id, const JsonDocument &notes) {
@@ -828,9 +867,7 @@ void ShotHistoryPlugin::updateIndexMetadata(uint32_t shotId, uint8_t rating, uin
             if (volume > 0) {
                 entry.volume = volume;
             }
-            if (rating > 0) {
-                entry.flags |= SHOT_FLAG_HAS_NOTES;
-            }
+            entry.flags |= SHOT_FLAG_HAS_NOTES;
 
             if (writeEntryAtPosition(indexFile, entryPos, entry)) {
                 ESP_LOGD("ShotHistoryPlugin", "Updated metadata for shot %u: rating=%u, volume=%u", shotId, rating, volume);

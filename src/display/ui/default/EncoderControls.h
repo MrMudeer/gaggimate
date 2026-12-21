@@ -3,11 +3,10 @@
 #include <display/core/ButtonHandler.h>
 
 enum class EncoderPage { Other, Standby, Brew, BrewStatus, Steam, Water, Grind };
-enum class EncoderAction { None, BrewToggle, BrewDismiss, WaterToggle, GrindToggle, Profile, Temperature, Weight };
+enum class EncoderAction { None, BrewDismiss, WaterToggle, GrindToggle, Profile, Temperature, Weight };
 
 inline EncoderAction encoderClickAction(EncoderPage page) {
     switch (page) {
-    case EncoderPage::Brew: return EncoderAction::BrewToggle;
     case EncoderPage::BrewStatus: return EncoderAction::BrewDismiss;
     case EncoderPage::Water: return EncoderAction::WaterToggle;
     case EncoderPage::Grind: return EncoderAction::GrindToggle;
@@ -23,6 +22,32 @@ inline EncoderAction encoderDialAction(EncoderPage page) {
     default: return EncoderAction::None;
     }
 }
+
+// Input edges are debounced by EncoderButtonQueue. A release is always
+// delivered, even when LVGL has left Brew. Once inhibited, a held press
+// cannot re-arm until a new physical edge.
+class EncoderFlush {
+  public:
+    enum class Action { None, Begin, End };
+    Action update(bool pressed, bool live, bool canStart, bool canContinue) {
+        const bool edge = pressed && !down;
+        down = pressed;
+        if (running && (!pressed || !live || !canContinue)) {
+            running = false;
+            return Action::End;
+        }
+        if (edge && live && canStart) {
+            running = true;
+            return Action::Begin;
+        }
+        return Action::None;
+    }
+    bool holding() const { return running; }
+
+  private:
+    bool down = false;
+    bool running = false;
+};
 
 // ButtonHandler owns click/long-hold recognition. This adapter only prevents
 // a short click from transferring onto a different screen during a held press.
