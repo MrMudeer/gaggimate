@@ -13,6 +13,9 @@
 #include <display/plugins/Barista.h>
 
 LV_FONT_DECLARE(b2_numerals)
+LV_FONT_DECLARE(b2_latin_18)
+LV_FONT_DECLARE(b2_latin_20)
+LV_FONT_DECLARE(b2_latin_24)
 
 namespace BaristaUI {
 namespace {
@@ -108,9 +111,29 @@ void text(lv_obj_t *obj, const String &value) {
         lv_label_set_text(obj, value.c_str());
 }
 
+// The built-in fonts only cover ASCII, degree, bullet and the control icons.
+// Extend them locally so catalogue names survive the round trip unchanged.
+lv_font_t withLatin(lv_font_t base, const lv_font_t *extra) {
+    base.fallback = extra;
+    return base;
+}
+
+const lv_font_t *catalogueFont(const lv_font_t *font) {
+    static const auto small = withLatin(lv_font_montserrat_18, &b2_latin_18);
+    static const auto medium = withLatin(lv_font_montserrat_20, &b2_latin_20);
+    static const auto large = withLatin(lv_font_montserrat_24, &b2_latin_24);
+    if (font == &lv_font_montserrat_18)
+        return &small;
+    if (font == &lv_font_montserrat_20)
+        return &medium;
+    if (font == &lv_font_montserrat_24)
+        return &large;
+    return font;
+}
+
 lv_obj_t *label(lv_obj_t *parent, const char *value, int x, int y, int width, const lv_font_t *font, uint32_t color) {
     lv_obj_t *l = lv_label_create(parent);
-    lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_style_text_font(l, catalogueFont(font), 0);
     lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
     lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_width(l, width);
@@ -643,8 +666,10 @@ void refresh() {
         visible(keys[Target].box, machine->isVolumetricAvailable());
         visible(keys[Play].box, canStart());
         const auto a = Barista.setupChoice();
-        text(keys[Setup].label, String(Barista.hasNext() ? "Next  " : "") + itemName(true, a.bean) + " " LV_SYMBOL_BULLET " " +
-                                    itemName(false, a.basket));
+        String basketName = itemName(false, a.basket);
+        basketName.replace(" · ", " ");
+        const String beanName = a.bean ? itemName(true, a.bean) : String("Beans");
+        text(keys[Setup].label, String(Barista.hasNext() ? "Next  " : "") + beanName + " " LV_SYMBOL_BULLET " " + basketName);
         visible(keys[Undo].box, a.milk);
         break;
     }
