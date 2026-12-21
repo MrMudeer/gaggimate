@@ -1,6 +1,6 @@
 {
-  "version": "v1.9.0-212-g12280efc",
+  "version": "v1.9.0-215-g69a2dcbe",
   "url": "https://github.com/MrMudeer/gaggimate/releases/download/nightly/app-web.zip",
-  "checksum": "97ceacf95a6ce69a94092715a18b805bface1cc6174942259b18e2f4a39671ed",
+  "checksum": "9137dea04da1e29350f350348abc15d9e17318c30759db2542d4d2156bc36804",
   "minAppVersion": "1.0.0"
 }
