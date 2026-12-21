@@ -356,6 +356,12 @@ void action_on_screen_swipe(lv_event_t *e) {
     if (event_code == LV_EVENT_GESTURE) {
         if (lv_indev_get_gesture_dir(lv_indev_get_act()) == LV_DIR_TOP) {
             lv_indev_wait_release(lv_indev_get_act());
+            // SteamSwipe handles these screens on release. During a warning
+            // or transition, never fall through to the old swipe-up menu.
+            const int screen = eez_flow_get_current_screen();
+            if (screen == SCREEN_ID_BREW_SCREEN || screen == SCREEN_ID_STATUS_SCREEN ||
+                screen == SCREEN_ID_STEAM_SCREEN)
+                return;
             action_on_menu_click(e);
         } else if (lv_indev_get_gesture_dir(lv_indev_get_act()) == LV_DIR_RIGHT && isProfileScreen()) {
             lv_indev_wait_release(lv_indev_get_act());

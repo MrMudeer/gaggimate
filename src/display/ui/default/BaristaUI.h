@@ -8,6 +8,7 @@ class Controller;
 namespace BaristaUI {
 void tick(Controller *controller, ScreensEnum screen, bool chart, bool blocked);
 bool modal();
+bool swipe(bool up);
 int generation();
 bool input(int steps, bool click);
-}
+} // namespace BaristaUI

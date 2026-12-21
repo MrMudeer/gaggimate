@@ -1,5 +1,8 @@
 #include "DefaultUI.h"
 #include "WiFiRecovery.h"
+#include "SteamSwipe.h"
+#include "StandbyClock.h"
+#include "StockStyle.h"
 #include "PressFeedback.h"
 #include "BaristaUI.h"
 #include "StartupFade.h"
@@ -433,13 +436,17 @@ void DefaultUI::loop() {
                 lv_obj_set_style_img_opa(icon, opacity, LV_PART_MAIN | LV_STATE_DEFAULT);
         }
     }
+    StandbyClock::tick(controller, currentScreen);
     WiFiRecovery::tick(controller);
+    StockStyle::apply(currentScreen);
     installPressFeedback(lv_scr_act());
     BaristaUI::tick(controller, currentScreen, tickChartMode,
                     targetScreen != currentScreen || brewConfirmVisible || brewScreenState != BrewScreenState::Brew);
 #ifndef GAGGIMATE_SIM
     updateEncoderControls();
 #endif
+    SteamSwipe::tick(currentScreen, targetScreen == currentScreen && !brewConfirmVisible &&
+                                        brewScreenState == BrewScreenState::Brew);
     lv_task_handler();
 }
 

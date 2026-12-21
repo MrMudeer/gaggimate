@@ -6,26 +6,45 @@ inline constexpr char WIFI_SETUP_PAGE[] = R"page(<!doctype html>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>GaggiMate Wi-Fi</title>
 <style>
-*{box-sizing:border-box}body{margin:0;padding:6vh 16px;background:#f4f3ee;color:#1b3028;font:16px/1.45 system-ui}
-main{max-width:430px;margin:auto;padding:24px;background:white;border-radius:24px;box-shadow:0 5px 24px #12251c0d}
-strong{color:#126250}h1{font-size:26px;letter-spacing:-.8px;margin:18px 0 6px}p{margin:4px 0 18px;color:#435e52}
-label{font-size:14px;font-weight:600}input,button,select{display:block;width:100%;padding:12px;margin:5px 0 16px;
-border:1px solid #bdcbc2;border-radius:12px;background:white;color:inherit;font:16px system-ui}
-button{cursor:pointer;background:#126250;color:#fff;border:none;font-weight:600}
-button:disabled{opacity:.45}#scan{float:right;width:auto;padding:0;background:none;color:#126250;margin:0;font-size:14px}
-#status{background:#e9f5ee;border-radius:12px;padding:14px;font-size:14px;margin:0}
+:root{color-scheme:dark;--ink:#000000;--slate:#1c1d21;--blue:#46a4ff;--gold:#ffac32;--pale:#c1c5ce}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ink);color:#f1f3f9;font:16px/1.45 system-ui;padding:clamp(18px,5vh,56px) 20px}
+main{max-width:406px;margin:auto}
+strong,button,.row{display:flex;align-items:center;gap:9px}
+strong{font-size:15px;color:var(--blue);letter-spacing:-.25px}svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+h1{font-size:28px;line-height:1.2;letter-spacing:-.9px;margin:18px 0 8px}
+p{margin:0 0 15px;color:var(--pale);font-size:15px}
+label{display:block;font-size:14px;font-weight:600}.row{justify-content:space-between}
+input,select,button{font:16px system-ui;color:inherit}
+input,select{display:block;width:100%;height:50px;padding:0 14px;margin:7px 0 16px;border:1px solid #393b44;border-radius:13px;background:var(--slate)}
+.pick{position:relative}
+.pick select{appearance:none;-webkit-appearance:none;padding-right:42px;text-overflow:ellipsis}
+.pick:after{content:"";position:absolute;right:20px;top:19px;width:8px;height:8px;border:solid var(--pale);
+border-width:0 2px 2px 0;transform:rotate(45deg);pointer-events:none}
+button{justify-content:center;cursor:pointer;touch-action:manipulation;font-weight:640;border:0;border-radius:40px}
+button:active:not(:disabled){filter:brightness(.8)}
+button:disabled,input:disabled,select:disabled{opacity:.6}
+button:focus-visible,input:focus,select:focus{outline:2px solid var(--gold);outline-offset:2px}
+#scan{height:44px;padding:0 17px;font-size:14px;background:var(--slate);color:var(--blue)}
+#scan svg{width:17px;height:17px}
+#join{width:100%;height:52px;margin:23px 0 14px;background:#061831;border:2px solid var(--blue);color:#fff}
+#status{font-size:14px;line-height:1.5;margin:0;text-align:center}
+main:has(form[hidden])>p:first-of-type{display:none}
+form[hidden]+#status{padding:18px;border-radius:15px;background:var(--slate);color:var(--blue)}
 [hidden]{display:none}
+@media(max-height:700px){body{padding:14px 18px}h1{margin-top:12px}input,select{margin-bottom:12px}#join{margin-top:17px}}
 </style></head>
 <body><main>
-<strong>GaggiMate</strong><h1>Reconnect Wi-Fi</h1>
-<p>Keep your phone on the GaggiMate hotspot while the machine checks your home network.</p>
+<strong><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8a15 15 0 0 1 20 0M5.5 12a10 10 0 0 1 13 0m-10 4a5.7 5.7 0 0 1 7 0M12 20h.1"/></svg>GaggiMate</strong>
+<h1>Reconnect Wi-Fi</h1>
+<p>Stay on the GaggiMate hotspot while the machine checks your home network.</p>
 <form id="setup" autocomplete="off">
-<button id="scan" type="button">Scan</button>
-<label for="networks">Home Wi-Fi</label>
-<select id="networks"><option value="">Enter name manually</option></select>
+<div class="row"><label for="networks">Home Wi-Fi</label>
+<button id="scan" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M4 20v-6h6M4 9a8.5 8.5 0 0 1 16 0m0 6a8.5 8.5 0 0 1-16 0"/></svg>Scan</button></div>
+<div class="pick"><select id="networks"><option value="">Enter name manually</option></select></div>
 <label id="manual">Network name<input id="ssid" required maxlength="32" autocapitalize="none" spellcheck="false"></label>
 <label>Password<input id="password" required type="password" minlength="8" maxlength="63" autocomplete="new-password"></label>
-<button id="join">Test and connect</button>
+<button id="join">Test and connect<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
 </form>
 <p id="status" role="status">Select a 2.4 GHz network with a password.</p>
 </main>
