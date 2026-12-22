@@ -49,11 +49,7 @@ class DefaultUI {
     // Interface methods
     void changeScreen(ScreensEnum screen);
     void onWelcomeContinue();
-#ifndef GAGGIMATE_SIM
     bool dialOwnsTouch() const;
-#else
-    bool dialOwnsTouch() const { return false; }
-#endif
     ScreensEnum getCurrentScreen() const { return currentScreen; }
 
     void changeBrewScreenMode(BrewScreenState state);
@@ -96,9 +92,7 @@ class DefaultUI {
     void handleScreenChange();
     void updateAccessQrCode(lv_obj_t *qrcode);
     static ScreensEnum screenForMode(int mode);
-#ifndef GAGGIMATE_SIM
     void updateEncoderControls();
-#endif
 
     // Animate the dial meters' tick length (short on profile/menu/info and chart-mode status, long elsewhere).
     void animateGaugeTicks(bool fromShort, bool toShort);
@@ -110,7 +104,6 @@ class DefaultUI {
     bool tickChartMode = false; // chart mode the ring ticks currently reflect
     uint8_t gaugeCount = 0;
     bool gaugeSetpointsInside = false;
-    void positionMenuIcon(lv_obj_t *obj, int angle, int radius);
 
     void updateState();
     bool isChartShot();
@@ -209,7 +202,6 @@ class DefaultUI {
     int dualBoiler = false;
     int initialized = false;
     bool welcomeActive = false; // first-run welcome screen, shown until setup is done or skipped
-    int grindAvailable = false;
 
     // Seasonal flags
     int christmasMode = false;

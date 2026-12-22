@@ -1,4 +1,5 @@
 #include "StandbyClock.h"
+#include "dial/Canvas.h"
 #include <display/core/Controller.h>
 #include <time.h>
 
@@ -8,7 +9,7 @@ lv_obj_t *face = nullptr;
 tm local{};
 time_t checked = 0;
 constexpr uint32_t silver = 0xe0e6f0;
-constexpr uint32_t blue = 0x469fff;
+constexpr uint32_t blue = 0x5586cf;
 
 // Paint the clock directly into LVGL's render buffer. There is no canvas or
 // per-mark widget allocation, and the clock only changes once a minute.
@@ -34,7 +35,7 @@ void draw(lv_event_t *event) {
     };
     for (int i = 0; i < 60; ++i) {
         const bool major = i % 5 == 0;
-        line(radial(i * 6, 220), radial(i * 6, major ? 201 : 214), major ? 6 : 3,
+        line(radial(i * 6, Dial::tickRadius), radial(i * 6, major ? 205 : 218), major ? 6 : 3,
              i % 15 == 0 ? blue
              : major     ? 0xdce2eb
                          : 0x495567);
@@ -50,26 +51,26 @@ void draw(lv_event_t *event) {
         const lv_area_t box = area(x, y, 240, lv_font_get_line_height(font));
         lv_draw_label(ctx, &dsc, &box, value, nullptr);
     };
-    text(240, 71, "12", &lv_font_montserrat_34, -1, silver);
-    text(68, 240, "9", &lv_font_montserrat_34, 0, silver);
-    text(412, 240, "3", &lv_font_montserrat_34, 0, silver);
-    text(240, 416, "6", &lv_font_montserrat_34, 0, silver);
-    text(240, 137, "GAGGIMATE", &lv_font_montserrat_16, 3, 0xb1bdcd);
-    text(240, 363, "STANDBY", &lv_font_montserrat_16, 3, 0x97a2b5);
-    text(240, 330, LV_SYMBOL_POWER, &lv_font_montserrat_24, 0, blue);
+    text(240, 63, "12", &dial_heading, -1, silver);
+    text(60, 240, "9", &dial_heading, 0, silver);
+    text(420, 240, "3", &dial_heading, 0, silver);
+    text(240, 420, "6", &dial_heading, 0, silver);
+    text(240, 137, "GAGGIMATE", &dial_caption, 3, 0xb1bdcd);
+    text(240, 363, "STANDBY", &dial_caption, 3, 0x97a2b5);
+    Dial::Canvas(event).icon(dial_icon_sleep, 0, 90, blue);
 
     lv_draw_rect_dsc_t fill;
     lv_draw_rect_dsc_init(&fill);
-    fill.bg_color = lv_color_hex(0x1c1d21);
+    fill.bg_color = lv_color_hex(0x191c23);
     fill.border_color = lv_color_hex(0x3d4047);
     fill.border_width = 1;
     fill.radius = 10;
-    const auto window = area(340, 240, 75, 38);
+    const auto window = area(340, 240, 80, 38);
     lv_draw_rect(ctx, &fill, &window);
     static const char *const days[] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
     char date[12];
     snprintf(date, sizeof(date), "%s %d", days[local.tm_wday], local.tm_mday);
-    text(340, 240, date, &lv_font_montserrat_16, 0, silver);
+    text(340, 240, date, &dial_caption, 0, silver);
 
     // Half-degree hour positions track the minute hand, including at midnight.
     auto hand = [&](int halfDegrees, int length, int width, uint32_t color) {
@@ -84,7 +85,7 @@ void draw(lv_event_t *event) {
         line(a, b, width, color);
     };
     hand((local.tm_hour % 12) * 60 + local.tm_min, 108, 13, 0xf2f4fa);
-    hand(local.tm_min * 12, 174, 8, blue);
+    hand(local.tm_min * 12, 181, 8, blue);
     fill.radius = LV_RADIUS_CIRCLE;
     fill.border_width = 0;
     fill.bg_color = lv_color_hex(0xdce7f5);

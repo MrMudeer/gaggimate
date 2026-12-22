@@ -60,11 +60,7 @@ class BLEScalePlugin : public Plugin {
     }
     // The display runs on a separate task. Do not chase the driver's unique_ptr
     // there while the BLE task could be tearing down a disconnected scale.
-    int displayBattery() const {
-        if (static_cast<uint32_t>(millis() - batteryAt.load()) > 5000)
-            return -2;
-        return batterySnapshot.load(); // -2 offline, -1 connected with unknown level
-    }
+    int displayBattery() const; // -2 offline, -1 connected with unknown level
     bool hasBatteryLevel() const { return scale != nullptr && scale->hasBatteryLevel(); }
     ScaleWeightUnit getWeightUnit() const {
         return scale != nullptr && scale->hasWeightUnit() ? scale->getWeightUnit() : ScaleWeightUnit::UNKNOWN;

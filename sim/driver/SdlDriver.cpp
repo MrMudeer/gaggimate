@@ -2,7 +2,10 @@
 
 #include <SDL.h>
 #include <SD_MMC.h>
+#include <algorithm>
 #include <cstdlib>
+#include <display/drivers/common/Encoder.h>
+#include <display/drivers/common/EncoderInput.h>
 #include <display/main.h>
 #include <lvgl.h>
 #include <vector>
@@ -12,14 +15,31 @@ float g_simScaleTarget = -1.0f;
 float g_simScaleOffset = 0.0f;
 static constexpr float SIM_CUP_WEIGHT = 62.4f; // g, empty dosing cup
 
-// The LilyGo T-RGB panel the default UI targets is 480x480.
-static constexpr int DISP_W = 480;
-static constexpr int DISP_H = 480;
+// Match the round OLED's usable area without changing the default T-RGB viewport.
+static int DISP_W = 480;
+static int DISP_H = 480;
+
+// Keyboard and wheel gestures go through the same debouncer and UI code
+// as the physical dial. A lost window focus must also end a held press.
+static EncoderButtonQueue button;
+static bool pushed = false;
+static int rotation = 0;
+
+bool encoderPinPressed() { return pushed; }
+
+EncoderSample readEncoder() {
+    const auto now = static_cast<uint32_t>(millis());
+    button.sample(pushed, now);
+    const auto edge = button.read(now);
+    const auto steps = static_cast<int16_t>(std::clamp(rotation, -16, 16));
+    rotation = 0;
+    return {steps, edge.pressed, edge.at, edge.cancelled, pushed, button.livePress()};
+}
 
 static SDL_Window *s_window = nullptr;
 static SDL_Renderer *s_renderer = nullptr;
 static SDL_Texture *s_texture = nullptr;
-static SDL_Texture *s_mask = nullptr; // opaque outside the 480px circle, transparent inside
+static SDL_Texture *s_mask = nullptr; // opaque outside the panel circle, transparent inside
 
 // "Bezel" colour shown outside the round panel (corners of the square window).
 static constexpr Uint8 BEZEL_R = 0x28, BEZEL_G = 0x28, BEZEL_B = 0x28;
@@ -34,7 +54,9 @@ static bool s_quit = false;
 
 static void disp_flush(lv_disp_drv_t *drv, const lv_area_t *area, lv_color_t *color_p) {
     SDL_Rect r{area->x1, area->y1, area->x2 - area->x1 + 1, area->y2 - area->y1 + 1};
-    SDL_UpdateTexture(s_texture, &r, color_p, r.w * (int)sizeof(lv_color_t));
+    // The OLED has one full, direct framebuffer even on a partial flush.
+    const auto *start = color_p + area->y1 * DISP_W + area->x1;
+    SDL_UpdateTexture(s_texture, &r, start, DISP_W * (int)sizeof(lv_color_t));
     lv_disp_flush_ready(drv);
 }
 
@@ -46,6 +68,8 @@ static void mouse_read(lv_indev_drv_t *drv, lv_indev_data_t *data) {
 }
 
 void SdlDriver::init() {
+    if (const char *oled = getenv("GAGGIMATE_SIM_AMOLED"); oled && *oled == '1')
+        DISP_W = DISP_H = 466;
     if (SDL_Init(SDL_INIT_VIDEO) != 0) {
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         exit(1);
@@ -83,6 +107,7 @@ void SdlDriver::init() {
     disp_drv.ver_res = DISP_H;
     disp_drv.flush_cb = disp_flush;
     disp_drv.draw_buf = &s_draw_buf;
+    disp_drv.direct_mode = 1;
     lv_disp_drv_register(&disp_drv);
 
     static lv_indev_drv_t indev_drv;
@@ -98,6 +123,16 @@ void SdlDriver::pumpAndRender() {
         switch (e.type) {
         case SDL_QUIT:
             s_quit = true;
+            break;
+        case SDL_WINDOWEVENT:
+            if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+                pushed = false;
+                rotation = 0;
+                s_mousePressed = false;
+            }
+            break;
+        case SDL_MOUSEWHEEL:
+            rotation += e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y;
             break;
         case SDL_MOUSEMOTION:
             s_mouseX = e.motion.x;
@@ -115,7 +150,15 @@ void SdlDriver::pumpAndRender() {
                 s_mousePressed = false;
             break;
         case SDL_KEYDOWN:
-        case SDL_KEYUP:                                       // keys 1/2 act as the brew/steam inputs of the controller board
+        case SDL_KEYUP: // keys 1/2 act as the brew/steam inputs of the controller board
+            if (e.key.keysym.sym == SDLK_SPACE)
+                pushed = e.type == SDL_KEYDOWN;
+            if (e.type == SDL_KEYDOWN) {
+                if (e.key.keysym.sym == SDLK_LEFT)
+                    --rotation;
+                if (e.key.keysym.sym == SDLK_RIGHT)
+                    ++rotation;
+            }
             if (e.type == SDL_KEYDOWN && e.key.repeat == 0) { // simulated Bluetooth scale (see SdlDriver.h)
                 switch (e.key.keysym.sym) {
                 case SDLK_0:

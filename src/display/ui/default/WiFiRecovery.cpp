@@ -1,12 +1,13 @@
 #include "WiFiRecovery.h"
+#include "dial/Canvas.h"
 #include <display/core/Controller.h>
 #include <display/ui/default/eez/screens.h>
 
 namespace WiFiRecovery {
 namespace {
 using State = Controller::WifiSetup;
-constexpr uint32_t ink = 0x000000, slate = 0x1c1d21, blue = 0x46a4ff, gold = 0xffac32, pale = 0xf1f3f9;
-constexpr int buttonWidth = 222, buttonHeight = 52;
+constexpr uint32_t ink = Dial::black, slate = Dial::panel, blue = Dial::blue, gold = Dial::amber, pale = Dial::silver;
+constexpr int buttonHeight = 54;
 constexpr int mainActionY = 119, secondaryActionY = 181;
 lv_obj_t *panel = nullptr;
 bool manual = false;
@@ -40,16 +41,19 @@ void button(const char *name, int y, lv_event_cb_t action, Controller *controlle
     lv_obj_t *btn = lv_btn_create(panel);
     lv_obj_remove_style_all(btn);
     lv_obj_clear_flag(btn, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+    // Use the wide middle chord for the main action and fit the
+    // secondary control inside the lower arc.
+    const int buttonWidth = y >= 180 ? 218 : y >= 150 ? 248 : y >= 100 ? 318 : 380;
     lv_obj_set_size(btn, buttonWidth, buttonHeight);
     lv_obj_align(btn, LV_ALIGN_CENTER, 0, y);
     lv_obj_set_style_radius(btn, buttonHeight / 2, 0);
-    lv_obj_set_style_bg_color(btn, lv_color_hex(primary ? 0x061831 : slate), 0);
+    lv_obj_set_style_bg_color(btn, lv_color_hex(primary ? Dial::midnight : slate), 0);
     lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_opa(btn, LV_OPA_60, LV_STATE_PRESSED);
     lv_obj_set_style_text_color(btn, lv_color_hex(pale), 0);
-    lv_obj_set_style_border_color(btn, lv_color_hex(primary ? blue : 0x393b44), 0);
+    lv_obj_set_style_border_color(btn, lv_color_hex(primary ? Dial::cobalt : Dial::edge), 0);
     lv_obj_set_style_border_width(btn, primary ? 2 : 1, 0);
-    lv_obj_set_style_text_font(btn, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_font(btn, &dial_body, 0);
     lv_obj_t *label = lv_label_create(btn);
     lv_label_set_text(label, name);
     lv_obj_center(label);
@@ -63,56 +67,65 @@ void draw(Controller *controller, State state, uint32_t ip) {
     const bool offline = state == State::Station || state == State::StartFailed;
     if (state == State::Requested || state == State::Testing || state == State::Queued || state == State::Saved) {
         text(state == State::Saved ? LV_SYMBOL_OK : LV_SYMBOL_REFRESH, -112, &lv_font_montserrat_34, blue);
-        text(state == State::Saved ? "Wi-Fi connected" : state == State::Requested ? "Starting hotspot" : "Checking Wi-Fi",
-             -51, &lv_font_montserrat_24, 0xffffff);
-        text(state == State::Saved ? "Return your phone to home Wi-Fi." : "Keep this screen open.", 6,
-             &lv_font_montserrat_18, pale, 275);
+        text(state == State::Saved       ? "Wi-Fi connected"
+             : state == State::Requested ? "Starting hotspot"
+                                         : "Checking Wi-Fi",
+             -51, &dial_title, 0xffffff);
+        text(state == State::Saved ? "Return your phone to home Wi-Fi." : "Keep this screen open.", 6, &dial_body, pale, 275);
     } else if (offline && !ip) {
         text(LV_SYMBOL_WIFI, -133, &lv_font_montserrat_34, gold);
-        text("Wi-Fi offline", -75, &lv_font_montserrat_24, 0xffffff);
-        text(state == State::StartFailed ? "Could not start. Try again." : "Set up Wi-Fi with your phone.", -30,
-             &lv_font_montserrat_18, pale);
-        button("Start hotspot  " LV_SYMBOL_RIGHT, 46, [](lv_event_t *e) {
-            static_cast<Controller *>(lv_event_get_user_data(e))->requestWifiHotspot();
-        }, controller, true);
+        text("Wi-Fi offline", -75, &dial_title, 0xffffff);
+        text(state == State::StartFailed ? "Could not start. Try again." : "Set up Wi-Fi with your phone.", -30, &dial_body,
+             pale);
+        button(
+            "Start hotspot", 46,
+            [](lv_event_t *e) { static_cast<Controller *>(lv_event_get_user_data(e))->requestWifiHotspot(); }, controller, true);
     } else {
         const bool hotspot = !offline;
-        text(!hotspot ? "Open machine" : state == State::Failed ? "Retry on phone" : "Join GaggiMate", hotspot ? -181 : -155,
-             &lv_font_montserrat_24, state == State::Failed ? gold : blue);
+        text(!hotspot                 ? "Open machine"
+             : state == State::Failed ? "Retry on phone"
+                                      : "Join GaggiMate",
+             hotspot ? -185 : -182, &dial_title, state == State::Failed ? gold : blue);
         if (hotspot && manual) {
-            text("Wi-Fi network", -118, &lv_font_montserrat_18, pale);
-            text("GaggiMate", -86, &lv_font_montserrat_24, 0xffffff);
-            text("Hotspot password", -38, &lv_font_montserrat_18, pale);
+            text("Wi-Fi network", -118, &dial_body, pale);
+            text("GaggiMate", -86, &dial_title, 0xffffff);
+            text("Hotspot password", -38, &dial_body, pale);
             const String password = controller->getSettings().getWifiApPassword();
-            text(password.c_str(), 11, password.length() <= 20 ? &lv_font_montserrat_24 : &lv_font_montserrat_16, 0xffffff, 370);
+            text(password.c_str(), 11, password.length() <= 20 ? &dial_title : &dial_caption, 0xffffff, 370);
         } else {
-            lv_obj_t *qr = lv_qrcode_create(panel, 176, lv_color_black(), lv_color_white());
+            lv_obj_t *qr = lv_qrcode_create(panel, hotspot ? 176 : 208, lv_color_black(), lv_color_white());
             if (qr) {
                 lv_obj_set_style_outline_width(qr, 17, 0);
                 lv_obj_set_style_outline_color(qr, lv_color_white(), 0);
-                lv_obj_align(qr, LV_ALIGN_CENTER, 0, hotspot ? -54 : -24);
+                lv_obj_align(qr, LV_ALIGN_CENTER, 0, hotspot ? -54 : -27);
                 const String value = qrContent(controller, hotspot);
                 if (!value.isEmpty())
                     lv_qrcode_update(qr, value.c_str(), value.length());
             }
         }
-        text(hotspot ? "Then open 4.4.4.1" : WiFi.localIP().toString().c_str(), hotspot ? 71 : 107, &lv_font_montserrat_18, pale);
+        text(hotspot ? "Then open 4.4.4.1" : WiFi.localIP().toString().c_str(), hotspot ? 71 : 118, &dial_body, pale);
         if (hotspot) {
-            button(manual ? LV_SYMBOL_LEFT "  Show QR code" : "Join manually  " LV_SYMBOL_RIGHT, mainActionY, [](lv_event_t *) {
-                manual = !manual;
-                refresh = true;
-            }, controller, true);
+            button(
+                manual ? "Show QR code" : "Join manually", mainActionY,
+                [](lv_event_t *) {
+                    manual = !manual;
+                    refresh = true;
+                },
+                controller, true);
             if (!controller->getSettings().getWifiSsid().isEmpty()) {
-                button(LV_SYMBOL_CLOSE "  Cancel setup", secondaryActionY, [](lv_event_t *e) {
-                    static_cast<Controller *>(lv_event_get_user_data(e))->cancelWifiSetup();
-                    closing = true;
-                }, controller);
+                button(
+                    "Cancel setup", secondaryActionY,
+                    [](lv_event_t *e) {
+                        static_cast<Controller *>(lv_event_get_user_data(e))->cancelWifiSetup();
+                        closing = true;
+                    },
+                    controller);
                 return;
             }
         }
     }
-    const int backY = state == State::Hotspot || state == State::Failed ? secondaryActionY : offline && ip ? 164 : 108;
-    button(LV_SYMBOL_LEFT "  Back", backY, back, controller);
+    const int backY = state == State::Hotspot || state == State::Failed ? secondaryActionY : offline && ip ? 172 : 110;
+    button("Back", backY, back, controller);
 }
 } // namespace
 

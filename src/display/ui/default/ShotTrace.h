@@ -37,35 +37,34 @@ class ShotTrace {
         points[count++] = {pressure, weight};
     }
 
-    void draw(lv_event_t *event, bool scale) const {
-        auto *ctx = lv_event_get_draw_ctx(event);
-        lv_area_t area;
-        lv_obj_get_coords(lv_event_get_target(event), &area);
+    void draw(lv_draw_ctx_t *ctx, int cx, int cy, bool scale) const {
         lv_draw_line_dsc_t pen;
         lv_draw_line_dsc_init(&pen);
         auto line = [&](int x1, int y1, int x2, int y2) {
-            lv_point_t a{lv_coord_t(area.x1 + x1), lv_coord_t(area.y1 + y1)};
-            lv_point_t b{lv_coord_t(area.x1 + x2), lv_coord_t(area.y1 + y2)};
+            lv_point_t a{lv_coord_t(cx + x1), lv_coord_t(cy + y1)};
+            lv_point_t b{lv_coord_t(cx + x2), lv_coord_t(cy + y2)};
             lv_draw_line(ctx, &pen, &a, &b);
         };
         pen.color = lv_color_hex(0x303238);
-        for (int x = 162; x <= 318; x += 78)
-            line(x, 209, x, 295);
-        for (int y = 215; y <= 287; y += 36)
-            line(84, y, 396, y);
+        constexpr int halfWidth = 216, halfHeight = 50;
+        for (int x = -halfWidth / 2; x <= halfWidth / 2; x += halfWidth / 2)
+            line(x, -halfHeight - 4, x, halfHeight + 4);
+        for (int y = -halfHeight; y <= halfHeight; y += halfHeight)
+            line(-halfWidth, y, halfWidth, y);
         if (count < 2)
             return;
         pen.width = 3;
         pen.round_start = pen.round_end = true;
         for (int series = 0; series < (scale ? 2 : 1); ++series) {
-            pen.color = lv_color_hex(series ? 0xf1f3f9 : 0x208aff);
+            pen.color = lv_color_hex(series ? 0xf1f3f9 : 0x548fe5);
             auto reading = [&](int i) { return series ? points[i].grams : points[i].bar; };
             float peak = series ? 1.0f : 9.0f;
             for (int i = 0; i < count; ++i)
                 peak = std::max(peak, reading(i));
-            auto y = [&](int i) { return 287 - int(70 * std::max(0.f, reading(i)) / peak); };
+            auto x = [&](int i) { return -halfWidth + 2 * halfWidth * i / (count - 1); };
+            auto y = [&](int i) { return halfHeight - int(2 * halfHeight * std::max(0.f, reading(i)) / peak); };
             for (int i = 1; i < count; ++i)
-                line(84 + 312 * (i - 1) / (count - 1), y(i - 1), 84 + 312 * i / (count - 1), y(i));
+                line(x(i - 1), y(i - 1), x(i), y(i));
         }
     }
 };

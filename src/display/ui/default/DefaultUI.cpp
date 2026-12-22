@@ -328,6 +328,7 @@ void DefaultUI::init() {
         reloadProfiles();
         rerender = true;
     });
+    BaristaUI::observeScales(pluginManager);
     pluginManager->on("controller:volumetric-measurement:active:change", [=](Event const &event) {
         double newWeight = event.getFloat("value");
         if (round(newWeight * 10.0) != round(activeWeight * 10.0)) {
@@ -440,13 +441,14 @@ void DefaultUI::loop() {
     WiFiRecovery::tick(controller);
     StockStyle::apply(currentScreen);
     installPressFeedback(lv_scr_act());
-    BaristaUI::tick(controller, currentScreen, tickChartMode,
-                    targetScreen != currentScreen || brewConfirmVisible || brewScreenState != BrewScreenState::Brew);
-#ifndef GAGGIMATE_SIM
+    BaristaUI::tick(controller, currentScreen,
+                    targetScreen != currentScreen || brewConfirmVisible, brewScreenState == BrewScreenState::Settings);
     updateEncoderControls();
-#endif
-    SteamSwipe::tick(currentScreen, targetScreen == currentScreen && !brewConfirmVisible &&
-                                        brewScreenState == BrewScreenState::Brew);
+    // A completed swipe has queued a new EEZ screen. Keep the last
+    // composite visible until the replacement and its controls are ready.
+    if (SteamSwipe::tick(currentScreen, targetScreen == currentScreen && !brewConfirmVisible &&
+                                            brewScreenState == BrewScreenState::Brew))
+        return;
     lv_task_handler();
 }
 
@@ -648,23 +650,7 @@ void DefaultUI::setupState() {
                           [this]() { updateAccessQrCode(objects.qrcode); }, &wifiConnected, &apActive);
     effect_mgr.use_effect([this]() { return currentScreen == SCREEN_ID_WELCOME_SCREEN; },
                           [this]() { updateAccessQrCode(objects.qrcode_welcome); }, &wifiConnected, &apActive);
-    effect_mgr.use_effect([this]() { return currentScreen == SCREEN_ID_MENU_SCREEN_NEW; },
-                          [this]() {
-                              int radius = 135;
-                              int count = 4;
-                              if (!grindAvailable)
-                                  count--;
-                              if (dualBoiler)
-                                  count--;
-                              int step = 360 / count;
-                              int rotationOffset = count == 4 ? 45 : count == 2 ? 90 : 0;
-                              positionMenuIcon(objects.btn_brew_1, step * 0 - rotationOffset, radius);
-                              positionMenuIcon(objects.btn_steam_1, step * 1 - rotationOffset, radius);
-                              positionMenuIcon(objects.btn_water_1, step * 2 - rotationOffset, radius);
-                              positionMenuIcon(objects.btn_grind_1, step * 3 - rotationOffset, radius);
-                              // positionMenuIcon(objects.btn_settings_1, step * (3 + iconOffset) - rotationOffset, radius);
-                          },
-                          &grindAvailable);
+
 }
 
 // AP mode: join-network QR (the captive portal opens the web UI); on Wi-Fi: the device URL.
@@ -745,6 +731,14 @@ void DefaultUI::animateGaugeTicks(bool fromShort, bool toShort) {
     if (gaugeCount == 0) {
         return;
     }
+    // The full dial faces draw their own instruments. Leave the underlying
+    // meters ready for native dialogs without animating a hidden second set.
+    if (targetScreen == SCREEN_ID_BREW_SCREEN || targetScreen == SCREEN_ID_MENU_SCREEN_NEW ||
+        targetScreen == SCREEN_ID_INFO_SCREEN ||
+        (!dualBoiler && (targetScreen == SCREEN_ID_STEAM_SCREEN || targetScreen == SCREEN_ID_WATER_SCREEN))) {
+        setGaugeTickLength(toLen);
+        return;
+    }
     // Start at the previous screen's length so the ticks morph continuously in both directions.
     setGaugeTickLength(fromLen);
     if (fromLen == toLen) {
@@ -760,12 +754,6 @@ void DefaultUI::animateGaugeTicks(bool fromShort, bool toShort) {
     lv_anim_start(&a);
 }
 
-void DefaultUI::positionMenuIcon(lv_obj_t *obj, int angle, int radius) {
-    int x = sin(angle * M_PI / 180) * radius;
-    int y = -1 * cos(angle * M_PI / 180) * radius;
-    lv_obj_set_pos(obj, x, y);
-}
-
 void DefaultUI::updateState() {
     const auto &settings = controller->getSettings();
     mode = controller->getMode();
@@ -774,8 +762,6 @@ void DefaultUI::updateState() {
     pressureAvailable = controller->getSystemInfo().capabilities.pressure ? 1 : 0;
     // Invalidate the QR when DHCP changes the address between consecutive renders.
     wifiConnected = WiFi.status() == WL_CONNECTED ? static_cast<int>(static_cast<uint32_t>(WiFi.localIP())) : 0;
-    grindAvailable = settings.isSmartGrindActive() ||
-                     (!controller->getSystemInfo().capabilities.dualBoiler && settings.getAltRelayFunction() == ALT_RELAY_GRIND);
     dualBoiler = controller->getSystemInfo().capabilities.dualBoiler ? 1 : 0;
 
     uiFlags.brew_adjustments(brewScreenState == BrewScreenState::Settings);
@@ -835,7 +821,8 @@ void DefaultUI::updateSystemStatus() {
     systemStatus.update_available(updateAvailable);
     systemStatus.in_menu(currentScreen == SCREEN_ID_MENU_SCREEN_NEW);
     systemStatus.pressure_available(pressureAvailable);
-    systemStatus.grind_available(grindAvailable);
+    // The dial has no grinder shortcut. Preserve status/stop if another client starts it.
+    systemStatus.grind_available(false);
     systemStatus.mode(mode);
     systemStatus.dual_boiler(dualBoiler);
     const String ip = apActive ? String("4.4.4.1") : WiFi.localIP().toString();
@@ -1458,8 +1445,13 @@ void DefaultUI::applyTheme() {
 void DefaultUI::loopTask(void *arg) {
     auto *ui = static_cast<DefaultUI *>(arg);
     while (true) {
+        const uint32_t start = millis();
         ui->loop();
-        vTaskDelay(25 / portTICK_PERIOD_MS);
+        // Budget includes rendering and the synchronous panel transfer.
+        // Always yield to the idle task, even after a slow frame.
+        const uint32_t interval = SteamSwipe::moving() ? 12u : ui->getCurrentScreen() == SCREEN_ID_STANDBY_SCREEN ? 25u : 16u;
+        const uint32_t spent = millis() - start;
+        vTaskDelay(spent >= interval ? 1 : std::max<uint32_t>(1, pdMS_TO_TICKS(interval - spent)));
     }
 }
 

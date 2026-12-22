@@ -318,6 +318,11 @@ void BLEScalePlugin::onProcessStart() const {
     }
 }
 
+int BLEScalePlugin::displayBattery() const {
+    const auto timestamp = batteryAt.load();
+    return static_cast<uint32_t>(millis() - timestamp) > 5000 ? -2 : batterySnapshot.load();
+}
+
 void BLEScalePlugin::pollScaleMetadata() {
     if (scale == nullptr || !scale->isConnected() || pluginManager == nullptr) {
         return;
@@ -326,10 +331,10 @@ void BLEScalePlugin::pollScaleMetadata() {
 
     // Battery % -- fire event only on change so consumers can subscribe without
     // being hammered at 1 Hz with duplicate values.
+    batteryAt.store(millis());
     if (scale->hasBatteryLevel()) {
         const uint8_t pct = scale->getBatteryLevel();
         batterySnapshot.store(pct <= 100 ? static_cast<int>(pct) : -1);
-        batteryAt.store(millis());
         if (pct != lastBatteryLevel && pct != REMOTE_SCALES_BATTERY_UNKNOWN) {
             lastBatteryLevel = pct;
             pm->trigger("scale:battery:change", "value", static_cast<int>(pct));
@@ -417,6 +422,9 @@ void BLEScalePlugin::establishConnection() {
                     event.setString("name", name);
                     pluginManager->trigger(event);
                 }
+                // A connected scale is usable before its first battery report.
+                batteryAt.store(millis());
+                batterySnapshot.store(-1);
             }
             break;
         }

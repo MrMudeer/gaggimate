@@ -8,6 +8,7 @@
  *
  */
 #include "LV_Helper.h"
+#include "RotateWindow.h"
 #include <algorithm>
 
 #if LV_VERSION_CHECK(9, 0, 0)
@@ -76,14 +77,7 @@ static void disp_flush(lv_disp_drv_t *disp_drv, const lv_area_t *area, lv_color_
         px2 = std::min<int32_t>(W - 1, px2 | 1);
         py2 = std::min<int32_t>(H - 1, py2 | 1);
         const uint16_t *fb = reinterpret_cast<const uint16_t *>(color_p);
-        uint16_t *dst = rotBuf;
-        for (int32_t py = py1; py <= py2; py++) {
-            for (int32_t px = px1; px <= px2; px++) {
-                int32_t x, y;
-                panelToLogical(px, py, W, H, x, y);
-                *dst++ = fb[y * W + x];
-            }
-        }
+        DisplayRotation::copyWindow<GM_DISPLAY_ROTATION>(rotBuf, fb, W, px1, py1, px2 - px1 + 1, py2 - py1 + 1);
         static_cast<Display *>(disp_drv->user_data)->pushColors(px1, py1, px2 - px1 + 1, py2 - py1 + 1, rotBuf);
         lv_disp_flush_ready(disp_drv);
         return;
